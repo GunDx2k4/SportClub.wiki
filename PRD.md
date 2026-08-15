@@ -14,6 +14,7 @@ Biến hệ thống từ một "Công cụ đặt lịch khô khan" thành một
 1. **Khách hàng (Customer):** Nam/Nữ 16-40 tuổi. Hay chơi thể thao. Nỗi đau lớn nhất là tìm sân rất khó, không biết sân nào và giờ nào còn trống lịch, ghét việc phải gọi điện hoặc nhắn tin hỏi từng sân.
 2. **Chủ sân (Owner):** 30-55 tuổi. Đang quản lý hoàn toàn bằng tay, chưa có hệ thống quản lý tập trung. Mong muốn tối ưu hóa việc quản lý lịch trống, tránh trùng lịch (double-booking) và theo dõi doanh thu một cách tự động thay vì phụ thuộc vào Lễ tân.
 3. **Lễ tân (Staff):** 18-25 tuổi. Cần thao tác cực nhanh trên điện thoại để xếp lịch và bán nước lúc đông khách.
+4. **Admin Hệ thống (Super Admin):** Ban quản trị nền tảng SaaS. Quản lý việc phê duyệt Cụm sân mới, thiết lập dữ liệu gốc (Master Data) và giám sát doanh thu tổng toàn hệ thống.
 
 ---
 
@@ -77,6 +78,33 @@ flowchart TD
     Dashboard --> Report["Phân tích Tỷ lệ lấp đầy và Doanh thu"]
 ```
 
+### 3.3 Luồng Admin Hệ thống (Super Admin Flow)
+*Luồng thao tác dành cho Quản trị viên nền tảng SaaS.*
+
+```mermaid
+flowchart TD
+    StartAdmin(["Super Admin Đăng nhập"]) --> Menu{"Bảng điều khiển (Admin Panel)"}
+    
+    %% Quản lý Đối tác
+    Menu --> ManageVenues["Quản lý Đối tác (Chủ sân)"]
+    ManageVenues --> ReviewVenue["Xem hồ sơ Cụm sân đăng ký mới"]
+    ReviewVenue --> Approve{"Duyệt đối tác?"}
+    Approve -->|Duyệt| ActiveVenue["Cụm sân được hiển thị trên App"]
+    Approve -->|Từ chối| RejectVenue["Yêu cầu chỉnh sửa thông tin"]
+    
+    %% Quản lý Dữ liệu
+    Menu --> MasterData["Quản lý Master Data"]
+    MasterData --> ManageSports["Thêm/Sửa Danh mục Môn thể thao"]
+    
+    %% Báo cáo Toàn sàn
+    Menu --> SystemReport["Báo cáo Doanh thu Nền tảng"]
+    SystemReport --> Revenue["Thống kê Tổng Giao dịch và Hoa hồng"]
+    
+    %% Quản lý Users
+    Menu --> ManageUsers["Quản lý Người dùng"]
+    ManageUsers --> BanUser["Khóa tài khoản (Khách bom sân nhiều lần)"]
+```
+
 ---
 
 ## 4. Danh sách Tính năng Cốt lõi (Key Features MVP)
@@ -106,7 +134,7 @@ erDiagram
         int id PK
         string phone "Unique (Login ID)"
         string password_hash
-        string role "CUSTOMER, OWNER, STAFF"
+        string role "CUSTOMER, OWNER, STAFF, SUPER_ADMIN"
     }
 
     %% Bounded Context: Domain Profile
@@ -137,6 +165,7 @@ erDiagram
         string open_time "Giờ mở cửa (VD: 06:00)"
         string close_time "Giờ đóng cửa (VD: 23:00)"
         int deposit_percentage "Tỷ lệ cọc bắt buộc (%)"
+        string status "PENDING, APPROVED, SUSPENDED"
         string cover_image_url "Ảnh bìa hiển thị"
         string description "Mô tả chung và tiện ích"
     }
@@ -175,6 +204,7 @@ erDiagram
     %% Bảng Đơn đặt sân (Trái tim hệ thống)
     BOOKINGS {
         int id PK
+        int venue_id FK "Lưu sẵn để query theo Cụm sân cho nhanh (Denormalized)"
         int customer_id FK "Nullable: Trống nếu khách vãng lai (Offline)"
         int court_id FK
         string booking_type "ONLINE, OFFLINE (Walk-in)"
@@ -190,6 +220,7 @@ erDiagram
     %% Bảng Lịch sử Giao dịch (Thiết kế Đa hình - Polymorphic)
     TRANSACTIONS {
         int id PK
+        int venue_id FK "Lưu sẵn để tính Doanh thu sân siêu tốc (Denormalized)"
         string reference_type "BOOKING hoặc ORDER"
         int reference_id "Lưu booking_id hoặc order_id"
         string payment_method "TRANSFER, CASH (Tiền mặt)"
@@ -230,6 +261,7 @@ erDiagram
     %% Bảng Bài đăng tìm đối thủ (Mạng xã hội)
     MATCH_REQUESTS {
         int id PK
+        int venue_id FK "Lọc bài đăng theo Cụm sân"
         int customer_id FK "Trỏ tới MEMBERS"
         int sport_type_id FK "Môn thể thao giao lưu"
         int booking_id FK "Nullable (Trống nếu chưa có sân)"
@@ -251,6 +283,7 @@ erDiagram
     
     MEMBERS ||--o{ BOOKINGS : "Đặt sân"
     COURTS ||--o{ BOOKINGS : "Ca đặt"
+    VENUES ||--o{ BOOKINGS : "Lọc Đơn"
     
     VENUES ||--o{ SERVICES : "Dịch vụ"
     VENUES ||--o{ ORDERS : "Hóa đơn POS"
@@ -261,9 +294,11 @@ erDiagram
     MEMBERS ||--o{ MATCH_REQUESTS : "Đăng kèo"
     SPORT_TYPES ||--o{ MATCH_REQUESTS : "Môn"
     BOOKINGS |o--o| MATCH_REQUESTS : "Gắn với sân"
+    VENUES ||--o{ MATCH_REQUESTS : "Tại Cụm sân"
     
     BOOKINGS ||--o{ TRANSACTIONS : "Thanh toán"
     ORDERS ||--o{ TRANSACTIONS : "Thanh toán"
+    VENUES ||--o{ TRANSACTIONS : "Lọc Doanh thu"
 ```
 
 ### Giải thích logic Database cốt lõi:
@@ -274,3 +309,5 @@ erDiagram
 2. **Thiết kế Multi-tenant:** Bảng `VENUES` (Cụm sân / Cơ sở) liên kết với `owner_id`. Một hệ thống SaaS cho phép nhiều Chủ sân khác nhau đăng ký và tự quản lý dữ liệu của cụm sân mình (Courts, Services, Bookings) mà không dính líu đến chủ khác.
 3. **Quản lý Đụng độ (Concurrency):** Bảng `BOOKINGS` sẽ là nơi xảy ra tranh chấp. Dev cần đặt Index cho cặp `(court_id, start_time, end_time)` và dùng Row-level Lock khi update để chặn 2 người đặt trùng 1 sân.
 4. **Mở rộng (Scalability):** Bảng `TRANSACTIONS` tách biệt với `BOOKINGS` giúp lưu trữ được nhiều lần chuyển khoản cho 1 đơn (Ví dụ: Cọc lần 1 bằng mã QR, ra sân thanh toán phần còn lại bằng tiền mặt).
+5. **Multi-tenant Data Isolation (Denormalization):** Các bảng giao dịch cốt lõi (`BOOKINGS`, `TRANSACTIONS`, `ORDERS`, `COURTS`) đều gắn trực tiếp `venue_id`. Điều này giúp các câu lệnh Query thống kê (như `Tính tổng doanh thu`) chỉ cần `WHERE venue_id = X`, bỏ qua hoàn toàn các lệnh `JOIN` cồng kềnh.
+6. **Audit Fields:** Toàn bộ các bảng trong thực tế khi Code sẽ được tự động gắn thêm các trường: `created_at`, `updated_at`, `deleted_at` (Soft Delete) dù không vẽ trên sơ đồ để tránh rối.
